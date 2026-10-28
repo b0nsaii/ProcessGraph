@@ -20,6 +20,26 @@ from graphlib import CycleError, TopologicalSorter
 
 Edge = tuple[str, str]
 
+OCCURRENCE_SEP = "#"
+
+
+def occurrence_key(activity: str, occurrence: int) -> str:
+    """Node key of the k-th occurrence of an activity in one flow.
+
+    The first occurrence keeps the plain activity name, repetitions (rework)
+    become ``activity#2``, ``activity#3``, ...
+    """
+    return activity if occurrence == 1 else f"{activity}{OCCURRENCE_SEP}{occurrence}"
+
+
+def base_activity(node: str) -> str:
+    return node.partition(OCCURRENCE_SEP)[0]
+
+
+def occurrence(node: str) -> int:
+    _, sep, k = node.partition(OCCURRENCE_SEP)
+    return int(k) if sep else 1
+
 
 class ProcessGraph:
     """A directed acyclic graph with float edge weights."""

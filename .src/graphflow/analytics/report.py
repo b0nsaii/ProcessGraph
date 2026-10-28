@@ -15,6 +15,7 @@ from graphflow.analytics.estimators import (
     MonteCarloGraphEstimator,
     VariantMixtureEstimator,
 )
+from graphflow.analytics.rework import NO_REWORK_NAME, ReworkAnalyzer, ReworkReport
 
 
 @dataclass(frozen=True)
@@ -48,9 +49,15 @@ class AnalyticsResult:
     observed: np.ndarray
     curves: list[DensityCurve] = field(default_factory=list)
     statistics: list[LeadTimeStatistics] = field(default_factory=list)
+    rework: ReworkReport = field(default_factory=ReworkReport)
 
     def curve(self, estimator_type: type) -> DensityCurve:
-        return next(c for c in self.curves if type(c.estimator) is estimator_type)
+        """First curve of ``estimator_type`` that uses the observed variant weights."""
+        return next(c for c in self.curves if type(c.estimator) is estimator_type
+                    and not getattr(c.estimator, "weight_override", None))
+
+    def named_curve(self, name: str) -> DensityCurve | None:
+        return next((c for c in self.curves if c.estimator.name == name), None)
 
     def report(self) -> str:
         lines = ["Lead time (days)           n     mean    std    P10    P50    P90"]
@@ -60,6 +67,7 @@ class AnalyticsResult:
         for curve in self.curves:
             modes = ", ".join(f"{m:.1f} d" for m in curve.modes)
             lines.append(f"  {curve.estimator.name:<34} {modes}")
+        lines.append(self.rework.text())
         return "\n".join(lines)
 
 
@@ -73,13 +81,17 @@ class LeadTimeAnalytics:
         grid_points: int = 600,
     ) -> None:
         self.model = model
-        self.estimators = list(estimators) if estimators is not None else self.default_estimators()
+        self.estimators = list(estimators) if estimators is not None else self.default_estimators(model)
         self.grid_points = grid_points
         self.result: AnalyticsResult | None = None
 
     @staticmethod
-    def default_estimators() -> list[LeadTimeDensityEstimator]:
-        return [EmpiricalKDEEstimator(), VariantMixtureEstimator(), MonteCarloGraphEstimator()]
+    def default_estimators(model: ProcessGraphModel | None = None) -> list[LeadTimeDensityEstimator]:
+        """Standard estimators; adds a 'no rework' what-if when ``model`` contains rework."""
+        estimators = [EmpiricalKDEEstimator(), VariantMixtureEstimator(), MonteCarloGraphEstimator()]
+        if model is not None and model.has_rework:
+            estimators.append(MonteCarloGraphEstimator(weights=model.no_rework_weights(), name=NO_REWORK_NAME))
+        return estimators
 
     def run(self) -> AnalyticsResult:
         observed = self.model.lead_times
@@ -94,6 +106,9 @@ class LeadTimeAnalytics:
         for variant in self.model.variants:
             result.statistics.append(LeadTimeStatistics.from_samples(f"variant {variant.label}",
                                                                      variant.lead_times))
+        actual, no_rework = result.named_curve(MonteCarloGraphEstimator().name), result.named_curve(NO_REWORK_NAME)
+        result.rework = ReworkAnalyzer(self.model).analyze(
+            grid, actual.estimator if actual else None, no_rework.estimator if no_rework else None)
         self.result = result
         return result
 

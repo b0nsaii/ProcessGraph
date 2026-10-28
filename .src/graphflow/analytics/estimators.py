@@ -50,6 +50,18 @@ class LeadTimeDensityEstimator(ABC):
         """Weighted per-variant contributions (empty if not applicable)."""
         return {}
 
+    def cdf(self, grid: np.ndarray) -> np.ndarray:
+        density = self.pdf(grid)
+        cdf = np.concatenate([[0.0], np.cumsum(0.5 * (density[1:] + density[:-1]) * np.diff(grid))])
+        return cdf / cdf[-1]
+
+    def mean(self, grid: np.ndarray) -> float:
+        density = self.pdf(grid)
+        return float(np.trapezoid(grid * density, grid) / np.trapezoid(density, grid))
+
+    def quantile(self, grid: np.ndarray, q: float) -> float:
+        return float(np.interp(q, self.cdf(grid), grid))
+
     def modes(self, grid: np.ndarray, min_relative_height: float = 0.05) -> list[float]:
         density = self.pdf(grid)
         peaks, _ = find_peaks(density, height=min_relative_height * density.max(),
@@ -124,7 +136,7 @@ class MonteCarloGraphEstimator(_WeightedVariantEstimator):
                  weights: Mapping[str, float] | None = None, name: str | None = None) -> None:
         default = "Monte Carlo graph simulation"
         if weights:
-            default = "What-if " + ", ".join(f"{k}={v:g}" for k, v in weights.items())
+            default = "What-if " + ", ".join(f"{k}={v:.2f}".rstrip("0").rstrip(".") for k, v in weights.items())
         super().__init__(name or default, weights)
         self.n_samples = n_samples
         self.rng = np.random.default_rng(seed)

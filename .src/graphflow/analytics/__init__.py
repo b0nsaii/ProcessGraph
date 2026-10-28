@@ -7,6 +7,7 @@ from graphflow.analytics.estimators import (
     VariantMixtureEstimator,
 )
 from graphflow.analytics.report import AnalyticsResult, LeadTimeAnalytics, LeadTimeStatistics
+from graphflow.analytics.rework import NO_REWORK_NAME, ReworkAnalyzer, ReworkReport
 
 __all__ = [
     "AnalyticsResult",
@@ -15,5 +16,8 @@ __all__ = [
     "LeadTimeDensityEstimator",
     "LeadTimeStatistics",
     "MonteCarloGraphEstimator",
+    "NO_REWORK_NAME",
+    "ReworkAnalyzer",
+    "ReworkReport",
     "VariantMixtureEstimator",
 ]

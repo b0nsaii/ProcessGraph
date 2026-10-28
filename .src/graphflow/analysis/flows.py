@@ -6,7 +6,7 @@ from collections.abc import Iterable
 from functools import cached_property
 
 from graphflow.analysis.documents import SECONDS_PER_DAY, ActivityDocument
-from graphflow.core.graph import Edge, ProcessGraph
+from graphflow.core.graph import Edge, ProcessGraph, occurrence_key
 
 
 class Flow:
@@ -15,15 +15,38 @@ class Flow:
     def __init__(self, documents: Iterable[ActivityDocument]) -> None:
         self.documents = tuple(sorted(documents, key=lambda d: (d.start, d.document_id)))
         self.by_id = {d.document_id: d for d in self.documents}
+        self.node_keys = self._assign_node_keys()
+
+    def _assign_node_keys(self) -> dict[str, str]:
+        """Map document id -> node key. An activity that occurs several times in
+        one flow (e.g. rework) gets keys ``a``, ``a#2``, ... in start order, so
+        repetitions become distinct nodes and the graph stays acyclic."""
+        seen: dict[str, int] = {}
+        keys = {}
+        for document in self.documents:  # sorted by (start, id)
+            seen[document.activity] = seen.get(document.activity, 0) + 1
+            keys[document.document_id] = occurrence_key(document.activity, seen[document.activity])
+        return keys
+
+    def node(self, document: ActivityDocument) -> str:
+        return self.node_keys[document.document_id]
 
     @cached_property
     def activity_graph(self) -> ProcessGraph:
-        graph = ProcessGraph(nodes=(d.activity for d in self.documents))
+        graph = ProcessGraph(nodes=(self.node(d) for d in self.documents))
         for document in self.documents:
             for parent_id in document.depends_on:
                 if parent_id in self.by_id:
-                    graph.add_edge(self.by_id[parent_id].activity, document.activity)
+                    graph.add_edge(self.node(self.by_id[parent_id]), self.node(document))
         return graph
+
+    @property
+    def repetitions(self) -> dict[str, int]:
+        """Number of extra occurrences per activity (0 entries omitted)."""
+        counts: dict[str, int] = {}
+        for document in self.documents:
+            counts[document.activity] = counts.get(document.activity, 0) + 1
+        return {a: n - 1 for a, n in counts.items() if n > 1}
 
     @property
     def signature(self) -> tuple[frozenset[Edge], frozenset[str]]:
@@ -47,7 +70,7 @@ class Flow:
         return (self.end - self.start).total_seconds() / SECONDS_PER_DAY
 
     def activity_durations(self) -> list[tuple[str, float]]:
-        return [(d.activity, d.duration_days) for d in self.documents]
+        return [(self.node(d), d.duration_days) for d in self.documents]
 
     def start_delays(self) -> list[tuple[str, float]]:
         """Delay between the *last* predecessor finishing and the activity starting.
@@ -60,7 +83,7 @@ class Flow:
             parents = [self.by_id[p] for p in document.depends_on if p in self.by_id]
             if parents:
                 ready = max(p.end for p in parents)
-                delays.append((document.activity, (document.start - ready).total_seconds() / SECONDS_PER_DAY))
+                delays.append((self.node(document), (document.start - ready).total_seconds() / SECONDS_PER_DAY))
         return delays
 
     def __len__(self) -> int:

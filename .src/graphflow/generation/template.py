@@ -7,7 +7,7 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 
-from graphflow.core.plotting import DecompositionPlot, save
+from graphflow.core.plotting import PALETTE, DagPlotter, DecompositionPlot, save
 from graphflow.generation.generator import DocumentGenerator
 from graphflow.generation.scenario import ProcessScenario
 
@@ -31,8 +31,15 @@ class TemplateFigure:
                  for i, v in enumerate(variants)]
         notes = {label: {k: str(d) for k, d in v.durations.items()}
                  for (label, _, _), v in zip(terms, variants)}
-        DecompositionPlot().draw(top, self.scenario.expected_overall_graph(),
-                                 "overall (pool of all flows)", terms, notes)
+        overall = self.scenario.expected_overall_graph(include_repetitions=False)
+        axes = DecompositionPlot().draw(top, overall, "overall (pool of all flows, rework folded)",
+                                        terms, notes)
+        for i, variant in enumerate(variants):
+            for activity, repetition in variant.repetitions.items():
+                text = f"rework ↺ {1 - repetition.probabilities[0]:.0%}"
+                DagPlotter(color=PALETTE[i]).annotate_loop(axes[i + 1], terms[i][2], activity, text)
+                share = variant.weight * (1 - repetition.probabilities[0])
+                DagPlotter().annotate_loop(axes[0], overall, activity, f"rework ↺ {share:.0%}")
 
         ax_table, ax_json, ax_notes = bottom.subplots(1, 3, gridspec_kw={"width_ratios": [1.15, 1.0, 1.05]})
         self._duration_table(ax_table)
@@ -53,9 +60,20 @@ class TemplateFigure:
             cells = [str(v.durations[key]) if key in v.durations else "—" for v in self.scenario.variants]
             rows.append([activity.title, *cells])
         lag = self.scenario.handoff_lag
+        for key in dict.fromkeys(k for v in self.scenario.variants for k in v.repetitions):
+            title = self.scenario.activities[key].title
+            rows.append([f"{title.split()[0]} rework (each)",
+                         *[str(v.repetitions[key].duration) if key in v.repetitions else "—"
+                           for v in self.scenario.variants]])
+            rows.append(["P(1 / 2 / 3 reworks)",
+                         *[" / ".join(f"{p:.0%}" for p in v.repetitions[key].probabilities[1:])
+                           if key in v.repetitions else "—" for v in self.scenario.variants]])
         rows.append(["Hand-off lag (per edge)", *[str(lag)] * len(names)])
         rows.append(["Nominal lead time", *[f"≈ {v.nominal_lead_time(lag.mean):.0f} d"
                                             for v in self.scenario.variants]])
+        if any(v.repetitions for v in self.scenario.variants):
+            rows.append(["… with 1 / 2 / 3 reworks", *[self._rework_lead_times(v, lag.mean)
+                                                        for v in self.scenario.variants]])
         table = ax.table(cellText=rows, colLabels=["Activity", *[f"Variant {n}" for n in names]],
                          loc="center", cellLoc="center", colLoc="center",
                          colWidths=[0.42, 0.29, 0.29])
@@ -66,6 +84,14 @@ class TemplateFigure:
             if r == 0 or r >= len(rows) - 1:
                 cell.set_text_props(fontweight="bold")
                 cell.set_facecolor("#eef3f8")
+
+    @staticmethod
+    def _rework_lead_times(variant, lag: float) -> str:
+        if not variant.repetitions:
+            return "—"
+        key, repetition = next(iter(variant.repetitions.items()))
+        times = [variant.nominal_lead_time(lag, {key: k}) for k in range(1, len(repetition.probabilities))]
+        return " / ".join(f"{t:.0f}" for t in times) + " d"
 
     def _example_document(self, ax) -> None:
         ax.axis("off")
@@ -97,8 +123,19 @@ class TemplateFigure:
             "• Graph I (A, improved): one precondition for the frame.",
             "• Graph II (B, legacy): frame waits for foundation AND",
             "  the long utility connection → later delivery.",
+            *self._rework_notes(),
             f"• Data set: ≈{self.target_documents} JSON documents in .data/documents",
-            "  → expected lead-time density is bimodal (A vs B).",
+            "  → lead-time density is bimodal (A vs B) with a",
+            "  long right tail caused by rework.",
         ])
         ax.text(0.0, 0.97, text, fontsize=9.6, va="top", ha="left", transform=ax.transAxes,
                 linespacing=1.45)
+
+    def _rework_notes(self) -> list[str]:
+        if not any(v.repetitions for v in self.scenario.variants):
+            return []
+        return [
+            "• Disturbance ↺: a failed acceptance test forces a",
+            "  rework document (same activity, depends on the",
+            "  previous attempt) → extra variants B+1, B+2, B+3.",
+        ]

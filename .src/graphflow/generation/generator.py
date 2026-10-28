@@ -10,6 +10,7 @@ from pathlib import Path
 
 import numpy as np
 
+from graphflow.core.graph import OCCURRENCE_SEP
 from graphflow.generation.scenario import ProcessScenario, ProcessVariant
 
 TIMESTAMP_FORMAT = "%Y-%m-%dT%H:%M:%S"
@@ -55,29 +56,37 @@ class DocumentGenerator:
         while len(result.documents) < target_documents:
             project_id = f"PRJ-{index + 1:05d}"
             variant = self.scenario.sample_variant(self.rng)
-            result.documents.extend(self.generate_project(project_id, variant))
-            result.project_variants[project_id] = variant.name
+            repeats = self.sample_repeats(variant)
+            result.documents.extend(self.generate_project(project_id, variant, repeats))
+            result.project_variants[project_id] = variant.name + "".join(
+                f"+{k}×{a}" for a, k in repeats.items())
             index += 1
         return result
 
-    def generate_project(self, project_id: str, variant: ProcessVariant) -> list[dict]:
-        graph = variant.graph()
+    def sample_repeats(self, variant: ProcessVariant) -> dict[str, int]:
+        counts = {a: r.sample(self.rng) for a, r in variant.repetitions.items()}
+        return {a: k for a, k in counts.items() if k}
+
+    def generate_project(self, project_id: str, variant: ProcessVariant,
+                         repeats: dict[str, int] | None = None) -> list[dict]:
+        graph = variant.graph(repeats)
         project_start = self.period_start + timedelta(days=float(self.rng.uniform(0, self.period_days)))
         ends: dict[str, datetime] = {}
         ids: dict[str, str] = {}
         documents = []
-        for key in graph.topological_order():
-            preds = graph.predecessors(key)
+        for node in graph.topological_order():
+            key, _, occurrence = node.partition(OCCURRENCE_SEP)
+            preds = graph.predecessors(node)
             start = max(
                 (ends[p] + self._days(self.scenario.handoff_lag.sample(self.rng)) for p in preds),
                 default=project_start,
             )
-            end = start + self._days(variant.durations[key].sample(self.rng))
-            ends[key] = end
-            ids[key] = self._document_id()
+            end = start + self._days(variant.duration_model(node).sample(self.rng))
+            ends[node] = end
+            ids[node] = self._document_id()
             activity = self.scenario.activities[key]
-            documents.append({
-                "document_id": ids[key],
+            document = {
+                "document_id": ids[node],
                 "document_type": "activity_record",
                 "project_id": project_id,
                 "activity": key,
@@ -88,7 +97,10 @@ class DocumentGenerator:
                 "start_time": start.strftime(TIMESTAMP_FORMAT),
                 "end_time": end.strftime(TIMESTAMP_FORMAT),
                 "status": "completed",
-            })
+            }
+            if occurrence:
+                document["remarks"] = "Rework after failed acceptance test"
+            documents.append(document)
         return documents
 
     def _document_id(self) -> str:
@@ -133,10 +145,14 @@ class DocumentWriter:
                     "weight": v.weight,
                     "predecessors": {k: list(p) for k, p in v.predecessors.items()},
                     "durations_days": {k: [d.mean, d.std, d.minimum] for k, d in v.durations.items()},
+                    "repetitions": {k: {"probabilities": list(r.probabilities),
+                                        "duration_days": [r.duration.mean, r.duration.std, r.duration.minimum]}
+                                    for k, r in v.repetitions.items()},
                 }
                 for v in scenario.variants
             },
             "handoff_lag_days": [scenario.handoff_lag.mean, scenario.handoff_lag.std],
+            "expected_variant_weights": {e.name: round(e.weight, 6) for e in scenario.expanded_variants()},
             "expected_overall_graph": scenario.expected_overall_graph().to_dict(),
             "project_variants": result.project_variants,
         }

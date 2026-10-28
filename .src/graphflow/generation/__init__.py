@@ -6,6 +6,7 @@ from graphflow.generation.scenario import (
     GaussianDuration,
     ProcessScenario,
     ProcessVariant,
+    Repetition,
     default_scenario,
 )
 
@@ -17,5 +18,6 @@ __all__ = [
     "GenerationResult",
     "ProcessScenario",
     "ProcessVariant",
+    "Repetition",
     "default_scenario",
 ]

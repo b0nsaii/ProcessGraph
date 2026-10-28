@@ -30,7 +30,7 @@ def cmd_template(args: argparse.Namespace) -> None:
     from graphflow.generation import default_scenario
     from graphflow.generation.template import TemplateFigure
 
-    path = TemplateFigure(default_scenario(args.weight_a), args.documents).render(
+    path = TemplateFigure(default_scenario(args.weight_a, rework=not args.no_rework), args.documents).render(
         args.figs / "template.png", show=args.show)
     print(f"Template figure written to {path}")
 
@@ -38,7 +38,7 @@ def cmd_template(args: argparse.Namespace) -> None:
 def cmd_generate(args: argparse.Namespace) -> None:
     from graphflow.generation import DocumentGenerator, DocumentWriter, default_scenario
 
-    scenario = default_scenario(args.weight_a)
+    scenario = default_scenario(args.weight_a, rework=not args.no_rework)
     result = DocumentGenerator(scenario, seed=args.seed).generate(args.documents)
     writer = DocumentWriter(args.data)
     writer.write(result, scenario, args.seed)
@@ -54,7 +54,7 @@ def cmd_analyze(args: argparse.Namespace) -> None:
 
     model = ProcessGraphModel.from_directory(args.data, min_variant_share=args.min_variant_share)
     print(model.summary())
-    estimators = LeadTimeAnalytics.default_estimators()
+    estimators = LeadTimeAnalytics.default_estimators(model)
     estimators += [MonteCarloGraphEstimator(weights=w) for w in _parse_weights(args.what_if)]
     analytics = LeadTimeAnalytics(model, estimators)
     print(analytics.run().report())
@@ -82,6 +82,8 @@ def build_parser() -> argparse.ArgumentParser:
     gen.add_argument("--documents", type=int, default=5000, help="target number of documents")
     gen.add_argument("--seed", type=int, default=42)
     gen.add_argument("--weight-a", type=float, default=0.6, help="mixture weight of graph I (A)")
+    gen.add_argument("--no-rework", action="store_true",
+                     help="disable the utility-connection rework disturbance (pure A/B data)")
 
     ana = argparse.ArgumentParser(add_help=False)
     ana.add_argument("--min-variant-share", type=float, default=0.0,
